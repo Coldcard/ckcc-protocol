@@ -105,8 +105,24 @@ def decode_xpub(s):
         else: break
     decoded = b'\x00' * pad + res
 
-    # Get the pubkey and chaincode
-    return decoded[-37:-4], decoded[-69:-37]
+    if len(decoded) != 82:
+        raise ValueError('Invalid extended public key length')
+    payload, checksum = decoded[:-4], decoded[-4:]
+    if hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4] != checksum:
+        raise ValueError('Invalid extended public key checksum')
+
+    pubkey = decoded[-37:-4]
+    if pubkey[0] not in (0x02, 0x03):
+        raise ValueError('Invalid public key prefix')
+    return pubkey, decoded[-69:-37]
+
+
+def pubkey_to_xfp(pubkey):
+    if len(pubkey) != 33 or pubkey[0] not in (0x02, 0x03):
+        raise ValueError('Invalid public key length or prefix')
+    h = hashlib.new('ripemd160', hashlib.sha256(pubkey).digest()).digest()
+    return int.from_bytes(h[:4], 'little')
+
 
 def get_pubkey_string(b):
     p = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F

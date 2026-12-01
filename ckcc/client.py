@@ -17,7 +17,7 @@ from .constants import USB_NCRY_V1, USB_NCRY_V2, USB_NCRY_V3
 from .constants import USB_V3_TAG_LEN, USB_V3_KDF_LABEL, USB_V3_MAX_WIRE_MSG_LEN
 from .constants import USB_V3_C2D, USB_V3_D2C
 from .protocol import CCProtocolPacker, CCProtocolUnpacker, CCProtoError, CCFramingError, MAX_MSG_LEN
-from .utils import decode_xpub, get_pubkey_string, hmac_sha256, hkdf_expand
+from .utils import decode_xpub, get_pubkey_string, hmac_sha256, hkdf_expand, pubkey_to_xfp
 
 # unofficial, unpermissioned... USB numbers
 COINKITE_VID = 0xd13e
@@ -381,6 +381,13 @@ class ColdcardDevice:
         self.master_xpub = str(xpub, 'ascii')
         self.master_fingerprint = fingerprint
 
+        if self.master_xpub or self.master_fingerprint:
+            if not self.master_xpub or not self.master_fingerprint:
+                raise RuntimeError('Incomplete handshake master key metadata')
+            master_pubkey, _ = decode_xpub(self.master_xpub)
+            if self.master_fingerprint != pubkey_to_xfp(master_pubkey):
+                raise RuntimeError('Handshake fingerprint mismatch')
+
         #print('sess key = %s' % b2a_hex(self.session_key))
         if version == USB_NCRY_V3:
             self.aes_setup(self.session_key, version=version,
@@ -412,6 +419,13 @@ class ColdcardDevice:
         #   falling back to self.master_xpub (the value the peer presented
         #   during the ncry handshake) is circular and proves nothing.
         #   TOFU works if you pin the first contact and reuse the pin.
+
+        if expected_xpub:
+            if self.master_xpub != expected_xpub:
+                raise RuntimeError('Possible active MiTM attack in progress! Handshake master xpub mismatch.')
+            expected_pubkey, _ = decode_xpub(expected_xpub)
+            if self.master_fingerprint != pubkey_to_xfp(expected_pubkey):
+                raise RuntimeError('Possible active MiTM attack in progress! Handshake fingerprint mismatch.')
 
         xp = expected_xpub or self.master_xpub
         assert xp, "device doesn't have any secrets yet"

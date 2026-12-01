@@ -350,7 +350,11 @@ class CCProtocolUnpacker:
         # - info about master key: xpub, fingerprint of that
         # - anti-MitM: remote xpub 
         # session key is SHA256(point on sec256pk1 in binary) via D-H
-        dev_pubkey, fingerprint, xpub_len = unpack_from('64sII', msg, 4)
+        if len(msg) < 76:
+            raise CCFramingError('Handshake response too short')
+        dev_pubkey, fingerprint, xpub_len = unpack_from('<64sII', msg, 4)
+        if len(msg) != 76 + xpub_len:
+            raise CCFramingError('Invalid handshake xpub length')
         xpub = msg[-xpub_len:] if xpub_len else b''
         return dev_pubkey, fingerprint, xpub
 

@@ -37,6 +37,8 @@ global force_serial
 force_serial = None
 global force_plaintext
 force_plaintext = False
+global force_expected_xpub
+force_expected_xpub = None
 
 # First account, not change, first index for Bitcoin mainnet in BIP44 path
 BIP44_FIRST = "m/44'/0'/0'/0/0"
@@ -52,7 +54,7 @@ sys.excepthook=my_hook
 
 
 @contextlib.contextmanager
-def get_device(optional=False):
+def get_device(optional=False, mitm=False):
     # Open connection to Coldcard as a context with auto-close
     try:
         device = ColdcardDevice(sn=force_serial, encrypt=not force_plaintext)
@@ -61,10 +63,13 @@ def get_device(optional=False):
             raise
         device = None
 
-    yield device
-
-    if device:
-        device.close()
+    try:
+        if device and mitm:
+            device.check_mitm(expected_xpub=force_expected_xpub)
+        yield device
+    finally:
+        if device:
+            device.close()
 
 
 # Options we want for all commands
@@ -78,10 +83,15 @@ def get_device(optional=False):
               help="Connect to the simulator via Unix socket")
 @click.option('--plaintext', '-P', default=False, is_flag=True,
               help="Disable USB link-layer encryption")
-def main(serial, simulator, plaintext, socket):
-    global force_serial, force_plaintext
+@click.option('--expected-xpub', default=None, metavar="MASTER_XPUB",
+              help="Expected root master xpub (path 'm'), obtained out-of-band (not via USB), for check_mitm()")
+def main(serial, simulator, plaintext, socket, expected_xpub):
+    global force_serial, force_plaintext, force_expected_xpub
+    if expected_xpub and plaintext:
+        raise click.UsageError("--expected-xpub cannot be used with --plaintext")
     force_serial = serial
     force_plaintext = plaintext
+    force_expected_xpub = expected_xpub
 
     if simulator or socket:
         force_serial = socket or DEFAULT_SIM_SOCKET
@@ -624,8 +634,7 @@ def wait_and_download(dev, req, fn):
 @display_errors
 def sign_transaction(psbt_in, psbt_out, pushtx, b64_mode, hex_mode, finalize, visualize, signed, miniscript):
     """Approve a spending transaction by signing it on Coldcard"""
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         # Handle non-binary encodings, and incorrect files.
         data = psbt_in.read()
@@ -718,8 +727,7 @@ def start_backup(outdir, outfile):
     Downloads the AES-encrypted data backup and by default, saves into current directory using
     a filename based on today's date.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         ok = dev.send_recv(CCProtocolPacker.start_backup())
         assert ok == None
@@ -874,8 +882,7 @@ def show_address(script, fingerprints, quiet, segwit, wrap):
 def bip39_passphrase(passphrase, verbose):
     """Provide a BIP39 passphrase"""
 
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         ok = dev.send_recv(CCProtocolPacker.bip39_passphrase(passphrase), timeout=None)
         assert ok == None
@@ -925,8 +932,7 @@ def enroll_xpub(name, min_signers, path,  num_signers, output_file, verbose,
     Create a skeleton file which defines a multisig wallet.
     When completed, use with: "ckcc upload -m wallet.txt" or put on SD card.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         xfp = dev.master_fingerprint
         my_xpub = dev.send_recv(CCProtocolPacker.get_xpub(path), timeout=None)
@@ -995,8 +1001,7 @@ def hsm_setup(policy, dry_run):
     Upload policy file (or use existing policy) and start HSM mode on device. User must approve startup.
     All PSBT's will be signed automatically based on that policy.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
         if policy:
             if dry_run:
                 # check it looks reasonable, but jsut a JSON check
@@ -1024,8 +1029,7 @@ def hsm_status():
     Get current status of HSM feature.
     Is it running, what is the policy (summary only).
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         resp = dev.send_recv(CCProtocolPacker.hsm_status())
 
@@ -1063,8 +1067,7 @@ def miniscript_ls():
     """
     List registered miniscript wallet names.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         resp = dev.send_recv(CCProtocolPacker.miniscript_ls())
         o = json.loads(resp)
@@ -1081,8 +1084,7 @@ def miniscript_del(name):
     Delete registered miniscript wallet by name with
     on device confirmation.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         dev.send_recv(CCProtocolPacker.miniscript_delete(name))
 
@@ -1095,8 +1097,7 @@ def miniscript_get(name):
     """
     Get registered miniscript wallet by name.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         resp = dev.send_recv(CCProtocolPacker.miniscript_get(name),
                              timeout=None)
@@ -1113,8 +1114,7 @@ def miniscript_bip388_policy(name):
     """
     Get registered miniscript wallet policy (BIP-388) by name.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         resp = dev.send_recv(CCProtocolPacker.miniscript_policy(name),
                              timeout=None)
@@ -1137,8 +1137,7 @@ def miniscript_address(name, change, index):
     Get miniscript internal/external chain address by index
     with on device verification.
     """
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         resp = dev.send_recv(
             CCProtocolPacker.miniscript_address(name, change, index),
@@ -1171,8 +1170,7 @@ def new_user(username, totp_create=False, totp_secret=None, text_secret=None, as
     username = username.encode('ascii')
     assert 1 <= len(username) <= MAX_USERNAME_LEN, "Username length wrong"
 
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         if do_delete:
             dev.send_recv(CCProtocolPacker.delete_user(username))
@@ -1230,8 +1228,7 @@ def user_auth(psbt_file, next_code):
     it's signing on the Coldcard in HSM mode.
     """
     if not next_code:
-        with get_device() as dev:
-            dev.check_mitm()
+        with get_device(mitm=True) as dev:
             resp = dev.send_recv(CCProtocolPacker.hsm_status())
             o = json.loads(resp)
 
@@ -1265,8 +1262,7 @@ def user_auth(username, token, password, psbt_file, debug, version3):
     from hashlib import pbkdf2_hmac, sha256
 
     dryrun = True
-    with get_device() as dev:
-        dev.check_mitm()
+    with get_device(mitm=True) as dev:
 
         if psbt_file or password:
             if psbt_file:
